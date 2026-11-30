@@ -170,6 +170,7 @@ volatile int tftHeight = TFT_WIDTH;
 #include "core/settings.h"
 #include "core/wifi/webInterface.h"
 #include "core/wifi/wifi_common.h"
+#include "modules/wifi/wifi_api.h"
 #include "modules/bjs_interpreter/interpreter.h" // for JavaScript interpreter
 #include "modules/others/audio.h"                // for playAudioFile
 #include "modules/rf/rf_utils.h"                 // for initCC1101once
@@ -595,6 +596,15 @@ void loop() {
         previousMillis = millis(); // ensure that will not dim screen when get back to menu
     }
 #endif
+
+    // Companion API: while an attack runs on the wifi-api task, yield without
+    // drawing so the task owns the TFT (same idea as the interpreter above).
+    if (wifiApiActiveFlag()) {
+        while (wifiApiActiveFlag()) vTaskDelay(pdMS_TO_TICKS(100));
+        previousMillis = millis();
+        return;
+    }
+
     tft.fillScreen(bruceConfig.bgColor);
 
 #if defined(ENABLE_RAM_LOGGING)

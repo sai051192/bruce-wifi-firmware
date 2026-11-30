@@ -2,6 +2,7 @@
 #include "core/wifi/webInterface.h"
 #include "core/wifi/wifi_common.h" //to return MAC addr
 #include "core/wifi/wifi_mac.h"
+#include "modules/wifi/wifi_api.h"
 #include <ArduinoJson.h>
 #include <WiFi.h>
 #include <esp_mac.h>
@@ -179,6 +180,30 @@ uint32_t wifiCallback(cmd *c) {
         String out;
         serializeJson(doc, out);
         apiReply("OK " + out);
+        return true;
+
+    } else if (status == "start") {
+        // wifi start <feature> [arg]  -> runs on the wifi-api task (non-blocking)
+        String feature = ssid; // ssid slot = feature
+        if (!wifiApiStart(feature, pwd, "")) {
+            apiReply("ERR cannot start: unknown feature or already running");
+            return false;
+        }
+        JsonDocument doc;
+        doc["status"] = "queued";
+        doc["feature"] = feature;
+        String out;
+        serializeJson(doc, out);
+        apiReply("OK " + out);
+        return true;
+
+    } else if (status == "stop") {
+        wifiApiStop();
+        apiReply("OK " + wifiApiStatusJson()); // may still show running briefly
+        return true;
+
+    } else if (status == "status") {
+        apiReply("OK " + wifiApiStatusJson());
         return true;
 
     } else {
