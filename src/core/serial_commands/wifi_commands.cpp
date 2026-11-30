@@ -1,9 +1,35 @@
 #include "wifi_commands.h"
 #include "core/wifi/webInterface.h"
 #include "core/wifi/wifi_common.h" //to return MAC addr
+#include "core/wifi/wifi_mac.h"
 #include <ArduinoJson.h>
 #include <WiFi.h>
+#include <esp_mac.h>
+#include <esp_wifi.h>
 #include <globals.h>
+
+// Companion API: emit a reply line. The leading newline guarantees the
+// OK/ERR/EVT token starts a fresh line even when firmware debug output (which
+// shares this serial/BLE stream) didn't newline-terminate, so the app can match
+// responses reliably.
+static void apiReply(const String &line) {
+    serialDevice->print("\n");
+    serialDevice->println(line);
+}
+
+// Companion API: serialize the current connection + MAC as a JSON object.
+// Shared by the `info` and `connect` replies.
+static void wifiInfoJson(JsonDocument &doc) {
+    doc["connected"] = (bool)wifiConnected;
+    if (wifiConnected) {
+        doc["ssid"] = WiFi.SSID();
+        doc["ip"] = WiFi.localIP().toString();
+        doc["rssi"] = WiFi.RSSI();
+        doc["ch"] = WiFi.channel();
+        doc["bssid"] = WiFi.BSSIDstr();
+    }
+    doc["mac"] = WiFi.macAddress();
+}
 #if !defined(LITE_VERSION)
 #include "esp_netif.h"
 #include "esp_netif_net_stack.h"
@@ -45,7 +71,8 @@ uint32_t wifiCallback(cmd *c) {
     } else if (status == "scan") {
         // Companion-app API: emit a structured network list as one "OK <json>" line,
         // parseable identically over USB serial and the BLE NUS pipe.
-        int n = WiFi.scanNetworks();
+        bool hidden = cmd.getArgument("hidden").isSet();
+        int n = WiFi.scanNetworks(/*async*/ false, /*show_hidden*/ hidden);
         JsonDocument doc;
         JsonArray arr = doc["networks"].to<JsonArray>();
         for (int i = 0; i < n; i++) {
@@ -59,23 +86,99 @@ uint32_t wifiCallback(cmd *c) {
         if (n > 0) WiFi.scanDelete();
         String out;
         serializeJson(doc, out);
-        serialDevice->println("OK " + out);
+        apiReply("OK " + out);
         return true;
 
     } else if (status == "info") {
         JsonDocument doc;
-        doc["connected"] = (bool)wifiConnected;
-        if (wifiConnected) {
-            doc["ssid"] = WiFi.SSID();
-            doc["ip"] = WiFi.localIP().toString();
-            doc["rssi"] = WiFi.RSSI();
-            doc["ch"] = WiFi.channel();
-            doc["bssid"] = WiFi.BSSIDstr();
-        }
-        doc["mac"] = WiFi.macAddress();
+        wifiInfoJson(doc);
         String out;
         serializeJson(doc, out);
-        serialDevice->println("OK " + out);
+        apiReply("OK " + out);
+        return true;
+
+    } else if (status == "connect" && ssid != "") {
+        // Space-safe: the app sends quoted args, which SimpleCLI unquotes.
+        bool ok = _connectToWifiNetwork(ssid, pwd);
+        if (ok) bruceConfig.addWifiCredential(ssid, pwd);
+        JsonDocument doc;
+        wifiInfoJson(doc);
+        doc["ok"] = ok;
+        String out;
+        serializeJson(doc, out);
+        apiReply((ok ? "OK " : "ERR ") + out);
+        return ok;
+
+    } else if (status == "ap") {
+        if (ssid != "") bruceConfig.wifiAp = {ssid, pwd};
+        bool ok = _setupAP();
+        JsonDocument doc;
+        doc["ap"] = bruceConfig.wifiAp.ssid;
+        doc["ip"] = WiFi.softAPIP().toString();
+        String out;
+        serializeJson(doc, out);
+        apiReply((ok ? "OK " : "ERR ") + out);
+        return ok;
+
+    } else if (status == "disconnect") {
+        wifiDisconnect();
+        JsonDocument doc;
+        doc["connected"] = false;
+        String out;
+        serializeJson(doc, out);
+        apiReply("OK " + out);
+        return true;
+
+    } else if (status == "mac") {
+        // wifi mac random | wifi mac default | wifi mac set <AA:BB:CC:DD:EE:FF>
+        // set/random store+save then apply live; default clears the custom MAC
+        // (like the on-device menu) and restores the factory STA MAC. Report the
+        // intended MAC: WiFi.macAddress() reads stale right after the change.
+        String mode = ssid; // reuses the ssid positional slot
+        String reported;
+        if (mode == "random") {
+            reported = generateRandomMAC();
+            setCustomMAC(reported);
+            applyConfiguredMAC();
+        } else if (mode == "set") {
+            if (!validateMACFormat(pwd)) {
+                apiReply("ERR invalid MAC format");
+                return false;
+            }
+            reported = pwd;
+            setCustomMAC(pwd);
+            applyConfiguredMAC();
+        } else if (mode == "default") {
+            bruceConfig.wifiMAC = "";
+            bruceConfig.saveFile();
+            uint8_t base[6];
+            esp_read_mac(base, ESP_MAC_WIFI_STA);
+            esp_wifi_set_mac(WIFI_IF_STA, base);
+            char buf[18];
+            snprintf(
+                buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", base[0], base[1], base[2], base[3],
+                base[4], base[5]
+            );
+            reported = String(buf);
+        } else {
+            apiReply("ERR mac mode must be random|set|default");
+            return false;
+        }
+        JsonDocument doc;
+        doc["mac"] = reported;
+        String out;
+        serializeJson(doc, out);
+        apiReply("OK " + out);
+        return true;
+
+    } else if (status == "saved") {
+        // SSIDs only; never emit stored passwords over the wire.
+        JsonDocument doc;
+        JsonArray arr = doc["saved"].to<JsonArray>();
+        for (auto const &kv : bruceConfig.wifi) arr.add(kv.first);
+        String out;
+        serializeJson(doc, out);
+        apiReply("OK " + out);
         return true;
 
     } else {
@@ -86,8 +189,13 @@ uint32_t wifiCallback(cmd *c) {
             "-> wifi off (Disconnects Wifi)\n"
             "-> wifi on  (Connects to a known Wifi network. if there's no known network, starts in AP Mode)\n"
             "-> wifi add SSID Password (adds a network to the list)\n"
-            "-> wifi scan (companion API: lists networks as OK <json>)\n"
-            "-> wifi info (companion API: connection + MAC as OK <json>)"
+            "-> wifi scan [-hidden] (companion API: lists networks as OK <json>)\n"
+            "-> wifi info (companion API: connection + MAC as OK <json>)\n"
+            "-> wifi connect SSID Password (companion API: join a network)\n"
+            "-> wifi disconnect (companion API: drop the current network)\n"
+            "-> wifi ap [SSID Password] (companion API: start access point)\n"
+            "-> wifi mac random|default|set MAC (companion API)\n"
+            "-> wifi saved (companion API: list saved SSIDs)"
         );
         return false;
     }
@@ -156,6 +264,7 @@ void createWifiCommands(SimpleCLI *cli) {
     wifiCmd.addPosArg("status");
     wifiCmd.addPosArg("ssid", "");
     wifiCmd.addPosArg("pwd", "");
+    wifiCmd.addFlagArg("hidden"); // companion API: `wifi scan -hidden`
 
 #if !defined(LITE_VERSION)
 
