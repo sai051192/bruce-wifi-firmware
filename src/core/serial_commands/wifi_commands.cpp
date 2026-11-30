@@ -1,6 +1,8 @@
 #include "wifi_commands.h"
 #include "core/wifi/webInterface.h"
 #include "core/wifi/wifi_common.h" //to return MAC addr
+#include <ArduinoJson.h>
+#include <WiFi.h>
 #include <globals.h>
 #if !defined(LITE_VERSION)
 #include "esp_netif.h"
@@ -39,6 +41,43 @@ uint32_t wifiCallback(cmd *c) {
     } else if (status == "add" && ssid != "" && pwd != "") {
         bruceConfig.addWifiCredential(ssid, pwd);
         return true;
+
+    } else if (status == "scan") {
+        // Companion-app API: emit a structured network list as one "OK <json>" line,
+        // parseable identically over USB serial and the BLE NUS pipe.
+        int n = WiFi.scanNetworks();
+        JsonDocument doc;
+        JsonArray arr = doc["networks"].to<JsonArray>();
+        for (int i = 0; i < n; i++) {
+            JsonObject o = arr.add<JsonObject>();
+            o["ssid"] = WiFi.SSID(i);
+            o["rssi"] = WiFi.RSSI(i);
+            o["ch"] = WiFi.channel(i);
+            o["bssid"] = WiFi.BSSIDstr(i);
+            o["enc"] = (int)WiFi.encryptionType(i);
+        }
+        if (n > 0) WiFi.scanDelete();
+        String out;
+        serializeJson(doc, out);
+        serialDevice->println("OK " + out);
+        return true;
+
+    } else if (status == "info") {
+        JsonDocument doc;
+        doc["connected"] = (bool)wifiConnected;
+        if (wifiConnected) {
+            doc["ssid"] = WiFi.SSID();
+            doc["ip"] = WiFi.localIP().toString();
+            doc["rssi"] = WiFi.RSSI();
+            doc["ch"] = WiFi.channel();
+            doc["bssid"] = WiFi.BSSIDstr();
+        }
+        doc["mac"] = WiFi.macAddress();
+        String out;
+        serializeJson(doc, out);
+        serialDevice->println("OK " + out);
+        return true;
+
     } else {
         serialDevice->println(
             "Invalid status: " + status +
@@ -46,7 +85,9 @@ uint32_t wifiCallback(cmd *c) {
             "Possible commands: \n"
             "-> wifi off (Disconnects Wifi)\n"
             "-> wifi on  (Connects to a known Wifi network. if there's no known network, starts in AP Mode)\n"
-            "-> wifi add SSID Password (adds a network to the list)"
+            "-> wifi add SSID Password (adds a network to the list)\n"
+            "-> wifi scan (companion API: lists networks as OK <json>)\n"
+            "-> wifi info (companion API: connection + MAC as OK <json>)"
         );
         return false;
     }
