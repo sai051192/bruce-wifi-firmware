@@ -86,26 +86,38 @@ else:
     results["D6"] = (False, f'no non-empty .pcap in /BrucePCAP (listed {len(files)} entries)')
 print("  =>", results["D6"])
 
-# ---- D7: handshake captures real WPA EAPOL ----
+# ---- D7: handshake captures real WPA EAPOL (FRESH capture only) ----
+# The companion `handshake` feature takes NO target args — it's a passive
+# channel-hopping EAPOL sniffer. A fresh capture needs a client (re)joining a WPA
+# AP during the window (toggle a phone's WiFi). We snapshot the handshakes dir
+# BEFORE and only count a NEW/grown HS_*.pcap, so a stale file can't false-pass.
 if "--handshake" in sys.argv:
+    secs = 40
     i = sys.argv.index("--handshake")
-    ssid, bssid, ch = sys.argv[i+1], sys.argv[i+2], sys.argv[i+3]
-    print(f"\n== D7: handshake {ssid}/{bssid} ch{ch} -> /BrucePCAP/handshakes/HS_*.pcap (HOST-IMPACT) ==")
+    if i + 1 < len(sys.argv) and sys.argv[i+1].isdigit(): secs = int(sys.argv[i+1])
+    print(f"\n== D7: handshake (passive, {secs}s) -> fresh /BrucePCAP/handshakes/HS_*.pcap ==")
+    def hs_snapshot():
+        return {f["name"]: f["size"] for f in (fs_list("/BrucePCAP/handshakes") or [])
+                if not f["dir"] and f["name"].startswith("HS_") and f["name"].lower().endswith(".pcap")}
+    before = hs_snapshot()
     send("wifi stop"); pump(1.5)
-    send(f'wifi start handshake "{ssid}" "{bssid}" {ch}'); print("  start:", reply(pump(2.0)))
-    run = pump(40.0)  # deauth forces reconnect -> M1..M4 EAPOL
-    eapol_evt = "EAPOL" in run or "handshake" in run.lower()
+    send("wifi start handshake"); print("  start:", reply(pump(2.0)))
+    print(f"  capturing {secs}s — a client must (re)join a WPA AP now (toggle phone WiFi)...")
+    run = pump(float(secs))
+    eapol_evt = "EAPOL" in run or "M4" in run or "num_HS" in run
     stop_and_recover("D7")
-    hs = [f for f in (fs_list("/BrucePCAP/handshakes") or [])
-          if not f["dir"] and f["name"].startswith("HS_") and f["name"].lower().endswith(".pcap") and f["size"] > 24]
-    if hs:
-        newest = max(hs, key=lambda f: f["size"])
-        results["D7"] = (True, f'{newest["name"]} {newest["size"]}B, EVT_EAPOL={eapol_evt}')
+    after = hs_snapshot()
+    fresh = [(n, sz) for n, sz in after.items() if sz > 24 and sz != before.get(n)]  # new or grown
+    if fresh:
+        n, sz = max(fresh, key=lambda x: x[1])
+        results["D7"] = (True, f'FRESH {n} {sz}B (EVT_EAPOL={eapol_evt})')
     else:
-        results["D7"] = (False, f'no HS_*.pcap captured (EVT_EAPOL={eapol_evt}); needs a client (re)joining {ssid}')
+        stale = max(before.items(), key=lambda x: x[1])[0] if before else None
+        results["D7"] = (False, f'no FRESH HS_*.pcap this run (EVT_EAPOL={eapol_evt}); '
+                                f'a client must (re)join a WPA AP during capture. Pre-existing on SD: {stale}')
     print("  =>", results["D7"])
 else:
-    print("\n== D7 skipped (needs --handshake SSID BSSID CH; host-impact, user-authorized) ==")
+    print("\n== D7 skipped (needs --handshake [secs]; have a client (re)join a WPA AP during capture) ==")
 
 # ---- D8: evil_portal captured credentials ----
 if "--check-creds" in sys.argv:
