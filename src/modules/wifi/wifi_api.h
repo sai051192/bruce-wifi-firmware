@@ -16,11 +16,25 @@
 // Start a feature on the runner task. Returns false if unknown or already busy.
 bool wifiApiStart(const String &feature, const String &arg1, const String &arg2);
 
-// Signal the running feature to stop (sets EscPress / returnToMenu).
+// Synchronously stop the running feature: signal it (EscPress/returnToMenu) and
+// block until its task has actually exited, so the next radio op never overlaps a
+// still-running task. Bounded (~3s) so a wedged feature can't wedge stop itself.
 void wifiApiStop();
+
+// The single gate every radio op (scan/connect/start) passes through: stop any
+// running feature (above), then confirm there's enough contiguous DMA to bring
+// Wi-Fi up. Returns false if memory is too low — caller should reply ERR rather
+// than touch the radio (bringing a radio op up without headroom half-inits the
+// driver and hangs the next op). See core/radio_mem.h.
+bool radioPrepareForOp();
 
 // True while a feature is running (the main loop yields on this).
 bool wifiApiActiveFlag();
+
+// True once wifiApiStop() has asked the running feature to stop. Feature loops
+// poll THIS (not EscPress/returnToMenu, which the menu loop clears every frame)
+// so a headless attack actually stops when asked.
+bool wifiApiStopRequested();
 
 // {"state":"idle"} or {"state":"running","feature":"..."}.
 String wifiApiStatusJson();

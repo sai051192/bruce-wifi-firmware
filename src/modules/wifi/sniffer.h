@@ -54,6 +54,9 @@ extern bool isLittleFS;
 extern uint8_t ch;
 
 void setHandshakeSniffer();
+// Companion-API headless entry: runs the pcap sniffer on the wifi-api task,
+// stopping on wifiApiStopRequested(). handshakeOnly=true forces HandshakesOnly.
+void sniffer_api_start(bool handshakeOnly);
 void sniffer_set_mode(SnifferMode mode);
 SnifferMode sniffer_get_mode();
 bool sniffer_full_mode_available();

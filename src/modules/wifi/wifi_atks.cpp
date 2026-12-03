@@ -195,7 +195,9 @@ void wifi_atk_info(const String &tssid, const String &mac, uint8_t channel) {
     }
 }
 
-bool wifi_atk_setWifi() {
+// blocking=false lets the headless companion-API task use this without the
+// failure-path displayError waiting on a physical key (which EscPress can't break).
+bool wifi_atk_setWifi(bool blocking = true) {
     checkHeap("Wifi atk start");
 
     if (WiFi.getMode() != WIFI_MODE_NULL) { return true; }
@@ -204,7 +206,7 @@ bool wifi_atk_setWifi() {
 
     if (WiFi.getMode() != WIFI_MODE_APSTA) {
         if (!WiFi.mode(WIFI_MODE_APSTA)) {
-            displayError("Failed starting WIFI", true);
+            displayError("Failed starting WIFI", blocking);
             return false;
         }
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -224,7 +226,7 @@ bool wifi_atk_setWifi() {
         }
 
         if (!apStarted) {
-            displayError("Failed starting AP Attacker", true);
+            displayError("Failed starting AP Attacker", blocking);
             return false;
         }
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -699,7 +701,7 @@ char *randomSSID() {
 }
 
 char emptySSID[32];
-const char Beacons[] PROGMEM = {"Mom Use This One\n"
+extern const char Beacons[] PROGMEM = {"Mom Use This One\n"
                                 "Abraham Linksys\n"
                                 "Benjamin FrankLAN\n"
                                 "Martin Router King\n"
@@ -752,7 +754,7 @@ const char Beacons[] PROGMEM = {"Mom Use This One\n"
                                 "The Creep Next Door\n"
                                 "Ye Olde Internet\n"};
 
-const char rickrollssids[] PROGMEM = {"01 Never gonna give you up\n"
+extern const char rickrollssids[] PROGMEM = {"01 Never gonna give you up\n"
                                       "02 Never gonna let you down\n"
                                       "03 Never gonna run around\n"
                                       "04 and desert you\n"
@@ -793,6 +795,7 @@ void beaconSpamList(const char list[]) {
     }
 }
 
+extern bool wifiApiStopRequested(); // dedicated API stop flag (menu clears EscPress/returnToMenu)
 void beaconSpamSingle(String baseSSID) {
     uint8_t beaconPacket[BEACON_PKT_LEN];
     uint8_t macAddr[6];
@@ -818,7 +821,10 @@ void beaconSpamSingle(String baseSSID) {
             counter = 1;
             nextChannel();
         }
-        if (EscPress) break;
+        // wifiApiStopRequested() is the reliable stop signal from the API task;
+        // the menu loop clears EscPress/returnToMenu every frame so those alone
+        // can miss `wifi stop`. EscPress kept for the on-device menu path.
+        if (EscPress || returnToMenu || wifiApiStopRequested()) break;
     }
 }
 

@@ -1,5 +1,21 @@
 #include "settings_commands.h"
 #include <globals.h>
+#if !defined(LITE_VERSION)
+#include "core/settings.h" // enableBLEAPI()
+// Companion: toggle the BLE companion API from the serial link. It is OFF by
+// default at boot (ble_api_enabled=false) and there was no non-UI way to turn
+// it on; this lets a USB-connected host enable BLE so the app can then link
+// over BLE. enableBLEAPI() repoints serialDevice to the BLE pipe, so the ack is
+// printed to USB Serial directly (the normal reply would go out over BLE).
+uint32_t bleApiCallback(cmd *c) {
+    // Use the NON-blocking enable: enableBLEAPI() ends with a waitKeyPress banner
+    // that would wedge this serial-commands task (so BLE RX is received but never
+    // processed). setBLEAPIEnabled(true) does the stack setup + flag only.
+    Serial.println("\nOK ble_api enabling (non-blocking; heap prints follow)");
+    setBLEAPIEnabled(true);
+    return true;
+}
+#endif
 
 uint32_t settingsCallback(cmd *c) {
     Command cmd(c);
@@ -100,6 +116,9 @@ uint32_t factoryResetCallback(cmd *c) {
 
 void createSettingsCommands(SimpleCLI *cli) {
     cli->addCommand("factory_reset", factoryResetCallback);
+#if !defined(LITE_VERSION)
+    cli->addCommand("ble_api", bleApiCallback); // toggle BLE companion API from serial
+#endif
 
     Command cmd = cli->addCommand("set/tings", settingsCallback);
     cmd.addPosArg("setting_name", "");

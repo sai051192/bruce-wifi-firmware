@@ -344,6 +344,7 @@ int8_t displayMessage(
     return selected;
 }
 
+extern bool wifiApiActiveFlag(); // modules/wifi/wifi_api.h — true while a headless API feature runs
 void displayError(const String &txt, bool waitKeyPress) {
     displayRedStripe(txt);
     Serial.println("ERR: " + txt);
@@ -351,6 +352,10 @@ void displayError(const String &txt, bool waitKeyPress) {
     return;
 #endif
     delay(200);
+    // A companion-API feature runs headless on its own task with no key input, so a
+    // key-wait here would hang it until stop. Skip the wait while one is active;
+    // the error is already on the TFT + serial above. (menu paths still block.)
+    if (wifiApiActiveFlag()) return;
     while (waitKeyPress && !check(AnyKeyPress)) vTaskDelay(10 / portTICK_PERIOD_MS);
 }
 

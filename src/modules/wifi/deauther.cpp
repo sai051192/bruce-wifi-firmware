@@ -356,6 +356,7 @@ void sendDeauthToAP(APInfo &ap, const uint8_t *targetMAC, int &total_frames) {
     total_frames += 12;
 }
 
+extern bool wifiApiStopRequested(); // dedicated API stop flag (menu clears EscPress/returnToMenu)
 void stationDeauth(Host host, const uint8_t *apBssidIn) {
     WiFiState savedState = saveWiFiState();
     bool wasConnected = savedState.was_connected;
@@ -461,7 +462,7 @@ void stationDeauth(Host host, const uint8_t *apBssidIn) {
     uint32_t burst_counter = 0;
     uint8_t consecutive_failures = 0;
 
-    while (!check(EscPress)) {
+    while (!check(EscPress) && !returnToMenu && !wifiApiStopRequested()) {
         if (cont % 20 == 0) {
             int reason_count = 0;
             const uint8_t *reasons = getDeauthReasons(band, &reason_count);
@@ -700,6 +701,7 @@ void stationDeauth(Host host, const uint8_t *apBssidIn) {
     delay(1000);
 }
 
+extern bool wifiApiStopRequested(); // dedicated API stop flag (menu clears EscPress/returnToMenu)
 void runDeauthAll(uint8_t *targetMAC, int channel) {
     WiFiState savedState = saveWiFiState();
     int band = getWiFiBand(channel);
@@ -736,7 +738,9 @@ void runDeauthAll(uint8_t *targetMAC, int channel) {
     bool storm_active = false;
     uint32_t burst_counter = 0;
 
-    while (!check(EscPress)) {
+    // wifiApiStopRequested(): the reliable stop signal from the companion-API task
+    // (the menu loop clears EscPress/returnToMenu every frame). EscPress for the menu.
+    while (!check(EscPress) && !returnToMenu && !wifiApiStopRequested()) {
         if (total_frames % 60 == 0) {
             int reason_count = 0;
             const uint8_t *reasons = getDeauthReasons(band, &reason_count);

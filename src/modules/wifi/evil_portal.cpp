@@ -383,6 +383,32 @@ void EvilPortal::processRequests() {
     }
 }
 
+// Companion-API headless entry. autoMode skips the template/SSID/gateway menus
+// (defaults: SSID "Free Wifi", built-in HTML); backgroundMode makes the ctor start
+// the AP and return (no internal blocking loop), so we pump processRequests()
+// until `wifi stop`. Heap-allocated like karma's background portal (the object
+// holds an AsyncWebServer — too big for the 8KB wifi-api task stack).
+extern bool wifiApiStopRequested(); // wifi_api.h — reliable cross-task stop flag
+void evilPortalApiStart(const String &ssid, uint8_t channel) {
+    EvilPortal *portal = new (std::nothrow)
+        EvilPortal(ssid, channel, /*deauth*/ false, /*verifyPwd*/ false, /*autoMode*/ true,
+                   /*backgroundMode*/ true, /*templateFile*/ "");
+    if (portal == nullptr) {
+        Serial.println("[evil_portal-API] alloc failed");
+        return;
+    }
+    Serial.printf("[evil_portal-API] portal '%s' ch%u up\n", portal->getApName().c_str(), channel);
+    while (!wifiApiStopRequested()) {
+        portal->processRequests();
+        vTaskDelay(10 / portTICK_PERIOD_MS);
+    }
+    delete portal;
+    // The dtor is a no-op, so the softAP + the global wifiConnected=true set at
+    // beginAP() would linger after stop (the app then shows a phantom connection).
+    // Tear the AP down and clear the flag via the Arduino-side path this feature used.
+    wifiDisconnect();
+}
+
 bool EvilPortal::hasCredentials() { return totalCapturedCredentials > 0; }
 
 String EvilPortal::getCapturedPassword() { return lastCred; }

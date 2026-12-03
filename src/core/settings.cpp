@@ -1868,22 +1868,28 @@ void setTheme() {
 BLE_API bleApi;
 static bool ble_api_enabled = false;
 
-void enableBLEAPI() {
-    if (!ble_api_enabled) {
-        // displayWarning("BLE API require huge amount of RAM.");
-        // displayWarning("Some features may stop working.");
+// Non-blocking core: set up / tear down the BLE companion stack and flag. Safe to
+// call from any task (e.g. the serial-commands task) because it does NOT wait for
+// a keypress — unlike enableBLEAPI()'s UI banner, which would wedge that task.
+void setBLEAPIEnabled(bool on) {
+    if (on == ble_api_enabled) return;
+    if (on) {
         Serial.println(ESP.getFreeHeap());
         bleApi.setup();
         Serial.println(ESP.getFreeHeap());
     } else {
         bleApi.end();
     }
+    ble_api_enabled = on;
+}
 
-    ble_api_enabled = !ble_api_enabled;
+void enableBLEAPI() {
+    setBLEAPIEnabled(!ble_api_enabled);
 
     // Give the user visual feedback about the new state, otherwise the toggle
     // looks like it does nothing and gets pressed repeatedly (which cycles the
-    // BLE stack setup/teardown and can corrupt the GATT table).
+    // BLE stack setup/teardown and can corrupt the GATT table). This blocking
+    // banner is fine on the UI/menu task but must not run on the serial task.
     if (ble_api_enabled) {
         displayInfo("BLE API ON > Advertising as 'Bruce'", true);
     } else {

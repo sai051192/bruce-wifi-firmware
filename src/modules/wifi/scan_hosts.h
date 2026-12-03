@@ -11,6 +11,7 @@
 #define ARP_MAXPENDING ARP_TABLE_SIZE
 
 struct Host {
+    Host() : rssi(0) {} // minimal: companion-API deauth_target only needs .mac set (ip default-constructs)
     Host(ip4_addr_t *ip, eth_addr *eth)
         : ip(ip->addr), mac(MAC(eth->addr)), hostname(""), vendor(""), rssi(0) {}
 

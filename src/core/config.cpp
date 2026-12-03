@@ -455,8 +455,8 @@ void BruceConfig::saveFile() {
         return;
     };
 
-    // Serialize JSON to file
-    serializeJsonPretty(jsonDoc, Serial);
+    // Serialize JSON to file. (Do NOT also dump to Serial: the config holds
+    // plaintext webUI/AP passwords, and it floods the BLE command stream on save.)
     if (serializeJsonPretty(jsonDoc, file) < 5) log_e("Failed to write config file");
     else log_i("config file written successfully");
 

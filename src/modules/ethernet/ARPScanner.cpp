@@ -39,8 +39,9 @@ void run_arp_scanner() {
 #endif
 }
 
-ARPScanner::ARPScanner(esp_netif_t *_esp_net_interface) {
+ARPScanner::ARPScanner(esp_netif_t *_esp_net_interface, bool _scanOnly) {
     esp_net_interface = _esp_net_interface;
+    scanOnly = _scanOnly;
     setup();
 }
 
@@ -229,6 +230,12 @@ void ARPScanner::setup() {
 
         readArpTableETH(net_iface); // Update hostlists
     }
+
+    // Companion API (`wifi hosts`): the sweep above already filled hostslist_eth.
+    // Return now so the caller can serialize it — the interactive menu below blocks
+    // on button input (loopOptions) and then clears the list, which is wrong for a
+    // headless API call and left `wifi hosts` hanging with no reply.
+    if (scanOnly) return;
 
 ScanHostMenu:
     if (hostslist_eth.empty()) {

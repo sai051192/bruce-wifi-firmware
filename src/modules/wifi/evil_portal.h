@@ -114,4 +114,8 @@ private:
     void apName_from_keyboard(void);
 };
 
+// Companion-API headless entry: runs a background captive portal on the wifi-api
+// task until wifiApiStopRequested(). arg = SSID, channel.
+void evilPortalApiStart(const String &ssid, uint8_t channel);
+
 #endif

@@ -125,6 +125,7 @@ void setMacAddressMenu();
 
 #if !defined(LITE_VERSION)
 void enableBLEAPI();
+void setBLEAPIEnabled(bool on); // non-blocking enable/disable (safe off the UI task)
 
 bool appStoreInstalled();
 

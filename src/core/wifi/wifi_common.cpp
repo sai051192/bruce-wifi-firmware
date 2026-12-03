@@ -126,6 +126,9 @@ bool _connectToWifiNetwork(const String &ssid, const String &pwd, int32_t channe
 
         if (i > 20) {
             displayError("Wifi Offline");
+            // Stop the STA auto-reconnecting on a fixed channel; a wedged STA
+            // starves later `wifi scan` (returns empty) until it is freed.
+            WiFi.disconnect(false, true);
             vTaskDelay(500 / portTICK_RATE_MS);
             break;
         }

@@ -1134,6 +1134,23 @@ static void sendDeauthNow() {
 }
 
 //===== SETUP =====//
+// Companion-API: when true, sniffer_setup() forces HandshakesOnly (the `handshake`
+// feature) regardless of SD. Set only by sniffer_api_start().
+static bool s_apiHandshakeOnly = false;
+extern bool wifiApiStopRequested(); // wifi_api.h — the reliable cross-task stop flag
+
+// Run the sniffer headless on the wifi-api task. sniffer_setup() does
+// ESP_ERROR_CHECK(esp_wifi_init), which ABORTS (reboot) if the driver is already
+// up — e.g. after a companion `wifi scan`/`connect`. Tear WiFi down first so it
+// starts from a clean state; errors are ignored (no-op when WiFi isn't up).
+void sniffer_api_start(bool handshakeOnly) {
+    s_apiHandshakeOnly = handshakeOnly;
+    esp_wifi_stop();
+    esp_wifi_deinit();
+    sniffer_setup();
+    s_apiHandshakeOnly = false;
+}
+
 void sniffer_setup() {
     // Stop WebUI before setting WiFi mode for sniffer
     cleanlyStopWebUiForWiFiFeature();
@@ -1165,7 +1182,9 @@ void sniffer_setup() {
         return;
     }
 
-    SnifferMode startMode = sniffer_full_mode_available() ? SnifferMode::Full : SnifferMode::HandshakesOnly;
+    SnifferMode startMode = s_apiHandshakeOnly
+                                ? SnifferMode::HandshakesOnly
+                                : (sniffer_full_mode_available() ? SnifferMode::Full : SnifferMode::HandshakesOnly);
     sniffer_set_mode(startMode);
 
     tft.setTextSize(FP);
@@ -1224,12 +1243,12 @@ void sniffer_setup() {
     // Main sniffer loop
 
     for (;;) {
-        if (returnToMenu) {
+        if (returnToMenu || wifiApiStopRequested()) {
             if (littleFsWasFull) {
                 Serial.println("Not enough space on LittleFS");
                 displayError("LittleFS Full", true);
             }
-            break; // user exit or storage exit — either way stop loop
+            break; // user exit, storage exit, or companion stop — stop loop
         }
         unsigned long currentTime = millis();
         if (isLittleFS && (currentTime - lastLittleFsCheck) > 500) {
@@ -1462,9 +1481,14 @@ void sniffer_setup() {
         vTaskDelay(100 / portTICK_PERIOD_MS);
     }
 Exit:
-    esp_wifi_set_promiscuous(false);
-    esp_wifi_stop();
+    // Clear the RX callback and let any in-flight promiscuous packet finish BEFORE
+    // stopping the driver — stopping first (the old order) frees RX buffers while a
+    // packet may still be in our callback, an intermittent use-after-free that
+    // rebooted the device on teardown (sniffer/handshake over the companion API).
     esp_wifi_set_promiscuous_rx_cb(NULL);
+    esp_wifi_set_promiscuous(false);
+    vTaskDelay(30 / portTICK_PERIOD_MS);
+    esp_wifi_stop();
     // DO NOT call esp_wifi_deinit() here - let wifi_common.h handle it
     sniffer_wait_for_flush(1000);
     closeRawFile();

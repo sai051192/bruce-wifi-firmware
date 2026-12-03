@@ -134,6 +134,15 @@ void netcutPoisonDevice(int deviceIndex, int burstCount = 1);
 void netcutRestoreDevice(int deviceIndex);
 
 /**
+ * @brief Companion-API headless single-target cut. Scans ARP, poisons ONLY
+ *        targetIp until the companion stop (EscPress via wifiApiStop()), then
+ *        restores it. No TFT menus / button input. Works across the AP's
+ *        2.4/5GHz band bridge (ARP is L2). Returns true if target found & cut.
+ * @param targetIp  Dotted-quad IP of the single device to cut.
+ */
+bool netcutApiCutTarget(const String &targetIp);
+
+/**
  * @brief Cut all non-VIP devices (bulk ARP poison).
  */
 void netcutCutAll();

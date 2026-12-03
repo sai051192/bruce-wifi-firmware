@@ -461,6 +461,10 @@ void setup() {
         SAFE_STACK_BUFFER_SIZE / 4
     ); // Must be invoked before Serial.begin(). Default is 256 chars
     Serial.begin(115200);
+    // Diagnostic: on an unexpected reboot this names the cause (4=PANIC, 5=INT_WDT,
+    // 6=TASK_WDT, 7=WDT, 9=BROWNOUT, 3=SW) — the native-USB CDC drops the panic dump on
+    // reset, so this one line is how we tell a crash from a watchdog/peripheral reset.
+    Serial.printf("[RESET] reason=%d\n", (int)esp_reset_reason());
 
     log_d("Total heap: %d", ESP.getHeapSize());
     log_d("Free heap: %d", ESP.getFreeHeap());
