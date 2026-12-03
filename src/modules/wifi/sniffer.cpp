@@ -1487,7 +1487,10 @@ Exit:
     // rebooted the device on teardown (sniffer/handshake over the companion API).
     esp_wifi_set_promiscuous_rx_cb(NULL);
     esp_wifi_set_promiscuous(false);
-    vTaskDelay(30 / portTICK_PERIOD_MS);
+    // Drain any in-flight promiscuous packet before stopping the driver. 120ms gives
+    // margin on a busy channel (handshake capture) where a single 30ms tick could
+    // still have a packet in the (now-cleared) callback — the teardown use-after-free.
+    vTaskDelay(120 / portTICK_PERIOD_MS);
     esp_wifi_stop();
     // DO NOT call esp_wifi_deinit() here - let wifi_common.h handle it
     sniffer_wait_for_flush(1000);
