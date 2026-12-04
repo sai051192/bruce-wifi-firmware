@@ -57,6 +57,13 @@ static std::vector<Host> detectedClients;
 static uint8_t scanTargetBSSID[6];
 static bool clientScanActive = false;
 
+// Mirror of the active companion-API deauth loop's local total_frames, so the
+// telemetry tick (wifi_api.cpp) can report frames-sent without re-plumbing every
+// call site. 32-bit aligned => atomic read on the main-loop core. Reset when a
+// deauth loop begins; stale between runs is harmless (telemetry only ticks while
+// a feature is active).
+volatile uint32_t deauthTotalFrames = 0;
+
 // =============================================================================
 // Vendor OUI Lookup
 // =============================================================================
@@ -463,6 +470,7 @@ void stationDeauth(Host host, const uint8_t *apBssidIn) {
     uint8_t consecutive_failures = 0;
 
     while (!check(EscPress) && !returnToMenu && !wifiApiStopRequested()) {
+        deauthTotalFrames = (uint32_t)total_frames; // expose to companion telemetry
         if (cont % 20 == 0) {
             int reason_count = 0;
             const uint8_t *reasons = getDeauthReasons(band, &reason_count);
@@ -741,6 +749,7 @@ void runDeauthAll(uint8_t *targetMAC, int channel) {
     // wifiApiStopRequested(): the reliable stop signal from the companion-API task
     // (the menu loop clears EscPress/returnToMenu every frame). EscPress for the menu.
     while (!check(EscPress) && !returnToMenu && !wifiApiStopRequested()) {
+        deauthTotalFrames = (uint32_t)total_frames; // expose to companion telemetry
         if (total_frames % 60 == 0) {
             int reason_count = 0;
             const uint8_t *reasons = getDeauthReasons(band, &reason_count);

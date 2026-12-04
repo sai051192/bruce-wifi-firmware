@@ -604,7 +604,15 @@ void loop() {
     // Companion API: while an attack runs on the wifi-api task, yield without
     // drawing so the task owns the TFT (same idea as the interpreter above).
     if (wifiApiActiveFlag()) {
-        while (wifiApiActiveFlag()) vTaskDelay(pdMS_TO_TICKS(100));
+        uint32_t lastEvt = 0;
+        while (wifiApiActiveFlag()) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            // ~1s cadence: push the running feature's live counter to the app.
+            if (millis() - lastEvt >= 1000) {
+                lastEvt = millis();
+                wifiApiEmitTelemetry();
+            }
+        }
         previousMillis = millis();
         return;
     }

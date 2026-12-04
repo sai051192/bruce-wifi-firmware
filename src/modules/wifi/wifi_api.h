@@ -39,4 +39,10 @@ bool wifiApiStopRequested();
 // {"state":"idle"} or {"state":"running","feature":"..."}.
 String wifiApiStatusJson();
 
+// Emit an `EVT {"feature","sent"}` counter line for the running feature on the
+// shared serial/BLE stream. The main loop calls this ~1s while a feature runs so
+// the companion app gets live frame/packet/handshake/ARP counts (the attack loop
+// blocks the runner task, so it can't emit its own). No-op when idle.
+void wifiApiEmitTelemetry();
+
 #endif

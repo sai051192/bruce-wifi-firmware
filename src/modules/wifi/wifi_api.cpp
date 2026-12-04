@@ -13,6 +13,7 @@ extern char *randomSSID();
 extern bool wifi_atk_setWifi(bool blocking); // APSTA + attacker soft-AP; raw-TX prerequisite
 extern void runDeauthAll(uint8_t *targetMAC, int channel); // self-sets deauth mode + cleans up
 extern int getAPChannel(const uint8_t *target_bssid, bool *found);
+extern volatile uint32_t deauthTotalFrames; // mirror of the active deauth loop's frame count
 #include "modules/wifi/scan_hosts.h"                  // Host
 extern void stationDeauth(Host host, const uint8_t *apBssidIn); // deauth one client; self-sets mode
 #include "modules/wifi/netcut.h"      // headless single-target ARP cut
@@ -42,6 +43,15 @@ static TaskHandle_t s_task = NULL;
 static volatile bool s_stopReq = false;
 bool wifiApiStopRequested() { return s_stopReq; }
 
+// Emit one companion-API line (e.g. EVT) on the shared serial/BLE stream, with
+// the same framing as apiReply() in wifi_commands.cpp: a leading newline so the
+// token starts a fresh line even if firmware debug output didn't newline-end.
+static void apiEmit(const String &line) {
+    if (!serialDevice) return;
+    serialDevice->print("\n");
+    serialDevice->println(line);
+}
+
 static void wifiApiTaskRunner(void *pv) {
     s_stopReq = false;
     EscPress = false;
@@ -65,12 +75,16 @@ static void wifiApiTaskRunner(void *pv) {
             else beaconSpamSingle(String(randomSSID()));     // random
         }
     } else if (s_feature == "netcut") {
-        // arg1 = target IP. Poisons only that host until stop, then restores.
-        netcutApiCutTarget(s_arg1);
+        // arg1 = target IP/MAC. Poisons only that host until stop, then restores.
+        // On failure (target not in ARP range / no gateway MAC) the cut returns
+        // immediately; tell the app so it shows failure, not a silent "0 cut".
+        if (!netcutApiCutTarget(s_arg1))
+            apiEmit("EVT {\"feature\":\"netcut\",\"sent\":0,\"error\":\"target not in ARP range\"}");
     } else if (s_feature == "deauth_flood") {
         // arg1 = AP BSSID "AA:BB:CC:DD:EE:FF". Deauths THAT AP's clients (targeted,
         // not an indiscriminate flood). runDeauthAll self-manages wifi mode + cleanup
         // and its loop now also honors returnToMenu (deauther.cpp) so stop works.
+        deauthTotalFrames = 0; // fresh frame count for telemetry (loop may not run if BSSID absent)
         uint8_t bssid[6];
         if (sscanf(s_arg1.c_str(), "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
                    &bssid[0], &bssid[1], &bssid[2], &bssid[3], &bssid[4], &bssid[5]) == 6) {
@@ -82,16 +96,29 @@ static void wifiApiTaskRunner(void *pv) {
             Serial.println("[deauth_flood] bad BSSID arg (need AA:BB:CC:DD:EE:FF)");
         }
     } else if (s_feature == "deauth_target") {
-        // arg1 = client/station MAC to kick; arg2 = optional AP BSSID it's on.
-        // stationDeauth self-manages wifi mode + cleanup; its loop now honors the
-        // API stop flag, and its input-validation displayError is non-blocking on
-        // this task (display.cpp skips the key-wait while a feature runs).
-        Host h;
-        h.mac = s_arg1;
+        // arg1 = target AP BSSID; arg2 = client/station MAC to kick, or ALL/empty for
+        // every client of that AP. (The app sends [ap_bssid, client|ALL] in slot order
+        // — AttackSpec deauth_target slots: ap then clients. The old code read arg1 as
+        // the client and arg2 as the AP, which broke the specific-client case.)
+        deauthTotalFrames = 0; // fresh frame count for telemetry
         uint8_t ap[6];
-        bool haveAp = sscanf(s_arg2.c_str(), "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
+        bool haveAp = sscanf(s_arg1.c_str(), "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
                              &ap[0], &ap[1], &ap[2], &ap[3], &ap[4], &ap[5]) == 6;
-        stationDeauth(h, haveAp ? ap : nullptr);
+        bool allClients = (s_arg2.length() == 0 || s_arg2 == "ALL" || s_arg2 == "all");
+        if (allClients && haveAp) {
+            // No specific client -> broadcast-deauth every client of the AP (same as flood).
+            bool found = false;
+            int ch = getAPChannel(ap, &found);
+            if (found) runDeauthAll(ap, ch);
+            else Serial.println("[deauth_target] AP not found on air");
+        } else {
+            // Kick one specific station on the AP. stationDeauth self-manages wifi mode
+            // + cleanup; its loop honors the API stop flag and its input-validation
+            // displayError is non-blocking on this task (display.cpp skips the key-wait).
+            Host h;
+            h.mac = s_arg2;
+            stationDeauth(h, haveAp ? ap : nullptr);
+        }
     } else if (s_feature == "sniffer") {
         // Full pcap capture to SD (or HandshakesOnly if no SD). Channel-hops; writes
         // until `wifi stop`. sniffer_api_start tears down WiFi first + exits on the flag.
@@ -158,4 +185,29 @@ String wifiApiStatusJson() {
     String out;
     serializeJson(doc, out);
     return out;
+}
+
+// Companion telemetry: push the running feature's live counter to the app as
+// `EVT {"feature":...,"sent":N}`. The main loop calls this ~1s while a feature
+// runs (the attack itself blocks the runner task, so it can't emit its own).
+// Counters are 32-bit — atomic to read across cores. beacon_spam has no frame
+// counter and evil_portal surfaces creds via its own EVT, so neither ticks here.
+void wifiApiEmitTelemetry() {
+#if !defined(LITE_VERSION)
+    if (!wifiApiActive) return;
+    String f = s_running;
+    if (f == "") return;
+    JsonDocument doc;
+    doc["feature"] = f;
+    if (f == "deauth_target" || f == "deauth_flood") doc["sent"] = (uint32_t)deauthTotalFrames;
+    else if (f == "sniffer") doc["sent"] = (uint32_t)packet_counter;
+    else if (f == "handshake") {
+        doc["sent"] = (int)num_HS; // complete handshakes captured (>=1 => a real EAPOL capture)
+        doc["eapol"] = (int)num_EAPOL;
+    } else if (f == "netcut") doc["sent"] = (uint32_t)netcutArpSent;
+    else return; // no counter for this feature
+    String out;
+    serializeJson(doc, out);
+    apiEmit("EVT " + out);
+#endif
 }

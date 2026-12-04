@@ -50,6 +50,7 @@ enum class SnifferMode : uint8_t {
 
 extern int num_HS;
 extern int num_EAPOL;
+extern uint32_t packet_counter; // total frames seen by the promiscuous sniffer
 extern bool isLittleFS;
 extern uint8_t ch;
 
