@@ -54,7 +54,8 @@ class Serial1:
             if not t:
                 continue
             last = t
-            if t.startswith(("OK", "ERR", "EVT")):
+            # EVT lines are async telemetry (~1 Hz while an attack runs), never a reply: skip them.
+            if t.startswith(("OK", "ERR")):
                 return t
         return last or "(no response)"
 
