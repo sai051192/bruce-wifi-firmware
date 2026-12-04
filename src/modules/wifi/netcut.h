@@ -142,6 +142,10 @@ void netcutRestoreDevice(int deviceIndex);
  */
 bool netcutApiCutTarget(const String &targetIp);
 
+// ARP-poison packets injected so far (companion telemetry reads this). Reset at
+// the start of each netcutApiCutTarget(); a rising value means the cut is live.
+extern volatile uint32_t netcutArpSent;
+
 /**
  * @brief Cut all non-VIP devices (bulk ARP poison).
  */

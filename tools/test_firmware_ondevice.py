@@ -54,7 +54,8 @@ class Serial1:
             if not t:
                 continue
             last = t
-            if t.startswith(("OK", "ERR", "EVT")):
+            # EVT lines are async telemetry (~1 Hz while an attack runs), never a reply: skip them.
+            if t.startswith(("OK", "ERR")):
                 return t
         return last or "(no response)"
 
@@ -243,7 +244,7 @@ class FirmwareApiTest(unittest.TestCase):
         self._attack_safe(f'deauth_flood "{BOGUS_BSSID}"', "deauth_flood")
 
     def test_22_deauth_target_bogus(self):
-        self._attack_safe(f'deauth_target "{BOGUS_MAC}" "{BOGUS_BSSID}"', "deauth_target")
+        self._attack_safe(f'deauth_target "{BOGUS_BSSID}" "{BOGUS_MAC}"', "deauth_target")  # <AP_BSSID> <CLIENT>
 
     def test_23_unknown_feature_refused(self):
         r = self.fw.send("wifi start not_a_feature", 2.0)
