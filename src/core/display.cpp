@@ -630,6 +630,12 @@ int loopOptions(
     while (1) {
         // Check for shutdown before drawing menu to avoid drawing a black bar on the screen
         if (exit) break;
+        // A companion-API feature started on its own task (over serial/BLE) while this
+        // menu was blocking here. Break so loop() returns to its wifiApiActiveFlag()
+        // spin, which yields the TFT to the feature and pumps EVT telemetry. Without
+        // this the menu's loopOptions never exits and no periodic EVT is ever emitted.
+        // Mirrors the interpreter_state break below.
+        if (wifiApiActiveFlag()) break;
         if (menuType == MENU_TYPE_MAIN) {
             checkReboot();
             if (devModeCounter >= 5 && !bruceConfig.devMode) {
