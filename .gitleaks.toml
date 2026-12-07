@@ -1,0 +1,14 @@
+# gitleaks config for bruce-wifi-firmware — https://github.com/gitleaks/gitleaks
+# This repo vendors large third-party libraries (curl, ProtoPirate, etc.) that
+# ship example keys and auth strings in their own docs/tests. Those are upstream
+# fixtures, not our secrets, so the scan focuses on first-party firmware code.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Vendored third-party libraries and build output"
+paths = [
+  '''^lib/''',
+  '''^\.pio/''',
+  '''(^|/)build/''',
+]
